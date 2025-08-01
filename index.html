@@ -1,0 +1,123 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Order Form to Sales Order CSV</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+  <h2>Order Form to Sales Order CSV Converter</h2>
+
+  <label>Order Form Excel:</label>
+  <input type="file" id="orderFile" /><br /><br />
+
+  <label>Reference Sheet Excel:</label>
+  <input type="file" id="refFile" /><br /><br />
+
+  <label>Ref:</label><input type="text" id="ref" /><br />
+  <label>Customer:</label><input type="text" id="customer" /><br />
+  <label>Price Level:</label><input type="text" id="priceLevel" /><br />
+  <label>Inventory Location:</label><input type="text" id="invLoc" /><br />
+  <label>Location:</label><input type="text" id="loc" /><br /><br />
+
+  <button onclick="processFiles()">Generate CSVs</button>
+  <div id="downloadLinks"></div>
+
+  <script>
+    function readExcel(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: "array" });
+          resolve(workbook);
+        };
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    function downloadCSV(data, filename) {
+      const csvContent = "data:text/csv;charset=utf-8," + data.map((e) => e.join(",")).join("\n");
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", filename);
+      link.innerText = `Download ${filename}`;
+      document.getElementById("downloadLinks").appendChild(link);
+      document.getElementById("downloadLinks").appendChild(document.createElement("br"));
+    }
+
+    async function processFiles() {
+      const orderFile = document.getElementById("orderFile").files[0];
+      const refFile = document.getElementById("refFile").files[0];
+      const ref = document.getElementById("ref").value.trim();
+      const customer = document.getElementById("customer").value.trim();
+      const priceLevel = document.getElementById("priceLevel").value.trim();
+      const invLoc = document.getElementById("invLoc").value.trim();
+      const loc = document.getElementById("loc").value.trim();
+
+      if (!orderFile || !refFile || !ref || !customer || !priceLevel || !invLoc || !loc) {
+        alert("Please upload both files and complete all fields.");
+        return;
+      }
+
+      const orderWB = await readExcel(orderFile);
+      const refWB = await readExcel(refFile);
+      const refSheet = refWB.Sheets[refWB.SheetNames[0]];
+      const refData = XLSX.utils.sheet_to_json(refSheet, { header: 1 });
+
+      const upcToItem = {};
+      for (let i = 1; i < refData.length; i++) {
+        const row = refData[i];
+        const item = row[0]; // Column A
+        const upc = row[4];  // Column E
+        if (upc) upcToItem[upc.toString().trim()] = item;
+      }
+
+      const qtyColsBySheet = {
+        "Equip + Boot Fit": [4, 5, 6],
+        "Insoles + Acc": [4, 5, 6],
+        "Socks + Liners": [5, 6, 7],
+        "Thermic": [5, 6, 7],
+        "Dissent by Therm-ic": [5, 6, 7]
+      };
+
+      const headers = ["Ref", "Customer", "Item", "Qty", "Price Level", "Inventory Location", "Location"];
+      const orders = {
+        "Order 1": [headers],
+        "Order 2": [headers],
+        "Order 3": [headers]
+      };
+
+      for (const [sheetName, cols] of Object.entries(qtyColsBySheet)) {
+        const sheet = orderWB.Sheets[sheetName];
+        if (!sheet) continue;
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+        for (let i = 1; i < rows.length; i++) {
+          const row = rows[i];
+          const upc = row[1];
+          if (!upc || !upcToItem[upc.toString().trim()]) continue;
+          const item = upcToItem[upc.toString().trim()];
+
+          [0, 1, 2].forEach(orderIdx => {
+            const colIdx = cols[orderIdx];
+            const qty = parseInt(row[colIdx]);
+            if (!isNaN(qty) && qty > 0) {
+              orders[`Order ${orderIdx + 1}`].push([ref, customer, item, qty, priceLevel, invLoc, loc]);
+            }
+          });
+        }
+      }
+
+      document.getElementById("downloadLinks").innerHTML = "";
+
+      Object.entries(orders).forEach(([orderName, data]) => {
+        if (data.length > 1) downloadCSV(data, `${ref}_${orderName}.csv`);
+      });
+    }
+  </script>
+</body>
+</html>
